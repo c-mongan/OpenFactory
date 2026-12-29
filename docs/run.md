@@ -91,6 +91,8 @@ To add others, make `~/.openfactory/workers.json`:
 - **You sign in with each tool yourself.** The list refuses keys it recognises, and `run` never reads or keeps a sign-in.
 - **You or your lead choose who goes on.** `run` doesn't move to another account by itself. Check what your plans allow before you use several.
 
+The [Copilot CLI example](../examples/copilot-cli/README.md) builds and reviews one text file with a custom worker. It works with standalone tasks only.
+
 ### Token counts from your own worker (experimental)
 
 This format may still change in a later version; the changelog will say so.
