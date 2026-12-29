@@ -3,85 +3,120 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { CLI, ROOT, commit, project } from './helpers.mjs';
+import { program } from '../src/read.mjs';
 import { prompt } from '../src/run.mjs';
-import { source, task } from '../examples/copilot-cli/exercise.mjs';
 
-const worker = fileURLToPath(new URL('../examples/copilot-cli/worker.mjs', import.meta.url));
+const worker = path.join(ROOT, 'examples/copilot-cli/worker.mjs');
 const posix = { skip: process.platform === 'win32' };
+const task = 'Replace the greeting with Bonjour.';
+const original = 'Hello everyone.\n';
 
-function exercise(role, reply, status = 0) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'toy-'));
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bin-'));
-  const file = path.join(cwd, 'add.mjs');
-  fs.writeFileSync(path.join(cwd, '.git'), 'fixture');
-  fs.writeFileSync(file, source(role === 'builder' ? 'a - b' : 'a + b'));
+function rig() {
+  const dir = commit(project({ 'hello.txt': original, 'other.txt': 'private contents' }));
+  const home = project({}, { git: false });
+  const bin = project({}, { git: false });
   fs.symlinkSync(process.execPath, path.join(bin, 'node'));
-  fs.writeFileSync(path.join(bin, 'copilot'), `#!/usr/bin/env node
+  fs.symlinkSync(program('git', dir), path.join(bin, 'git'));
+  const env = { ...process.env, PATH: bin, OPENFACTORY_HOME: home, PRIVATE_MARKER: 'private' };
+  const command = (role) => [worker, role, 'hello.txt', '{task}'];
+  const config = { name: 'fake', command: process.execPath, run: { builder: command('builder'), reviewer: command('reviewer') } };
+  fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers: [config] }));
+  const calls = path.join(bin, 'calls');
+  const respond = (reply, status = 0) => fs.writeFileSync(path.join(bin, 'copilot'), `#!/usr/bin/env node
     const args = process.argv.slice(2);
-    const input = args.at(-1);
-    if (process.cwd() === ${JSON.stringify(cwd)} || process.env.PRIVATE_MARKER ||
+    const fs = require('node:fs');
+    if (fs.readdirSync('.').length || process.env.PRIVATE_MARKER || process.env.OPENFACTORY_HOME ||
         !args.includes('--available-tools') || args[args.indexOf('--available-tools') + 1] !== '--disable-builtin-mcps' ||
-        args.some(a => a.startsWith('--allow')) || input.includes('PRIVATE_MARKER') ||
-        !input.includes(${JSON.stringify(role === 'builder' ? source('a - b') : `-${source('a - b')}+${source('a + b')}`)})) process.exit(9);
+        args.some(a => a.startsWith('--allow')) || args.at(-2) !== '-p') process.exit(9);
+    fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), input: JSON.parse(args.at(-1).split('\\n').at(-1)) }) + '\\n');
     console.error('private log');
     console.log(${JSON.stringify(reply)});
     process.exitCode = ${status};
   `, { mode: 0o700 });
-  const text = prompt({ task, branch: 'PRIVATE_MARKER', base: 'abc', steps: [] }, role);
-  const run = (message = text) => spawnSync(process.execPath, [worker, role, message], {
-    cwd, encoding: 'utf8', env: { PATH: bin, PRIVATE_MARKER: 'private' },
-  });
-  return { run, file, text };
+  const run = (...args) => spawnSync(process.execPath, [CLI, 'run', ...args, '--with', 'fake'], { cwd: dir, env, encoding: 'utf8' });
+  const build = (reply, status) => {
+    respond(reply, status);
+    const result = run(task);
+    const runs = path.join(home, 'runs');
+    const [id] = fs.readdirSync(runs);
+    const at = path.join(runs, id);
+    const read = (name) => fs.readFileSync(path.join(at, name), 'utf8');
+    const review = (answer, code) => {
+      respond(answer, code);
+      return run('--on', id, '--as', 'reviewer');
+    };
+    return { result, review, read, at };
+  };
+  return { build, dir, calls, env };
 }
 
-test('the builder applies only the expression and keeps CLI logs private', posix, () => {
-  const { run, file } = exercise('builder', 'b + a');
-  const result = run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stderr, '');
-  assert.match(result.stdout, /^Done: add\.mjs[^\n]+\n$/);
-  assert.equal(fs.readFileSync(file, 'utf8'), source('b + a'));
-});
+for (const [after, verdict] of [['Bonjour.\n', 'ready'], ['Goodbye.\n', 'not ready']]) {
+  test(`OpenFactory reviews the actual text change as ${verdict}`, posix, () => {
+    const { build, dir, calls } = rig();
+    const { result, review, read } = build(JSON.stringify([after]));
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(read('work/hello.txt'), after);
+    assert.equal(read('1.md'), 'Done: updated hello.txt. Tests not run by the worker.\n');
+    assert.equal(read('1.log'), '');
+    const checked = review(`Verdict: ${verdict}`);
+    assert.equal(checked.status, verdict === 'ready' ? 0 : 1, checked.stdout + checked.stderr);
+    assert.equal(read('2.md'), `Verdict: ${verdict}\n`);
+    const step = JSON.parse(read('2.json'));
+    assert.equal(step.ok, true);
+    assert.equal(step.changed, false);
+    assert.equal(step.verdict, verdict);
+    assert.equal(read('work/hello.txt'), after);
+    assert.equal(fs.readFileSync(path.join(dir, 'hello.txt'), 'utf8'), original);
+    const requests = fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    const input = { task, target: 'hello.txt', before: original };
+    assert.deepEqual(requests.map((r) => r.input), [input, { ...input, after }]);
+    assert.notEqual(requests[0].cwd, requests[1].cwd);
+  });
+}
 
-test('the reviewer passes either exact verdict without changing the file', posix, () => {
-  for (const verdict of ['Verdict: ready', 'Verdict: not ready']) {
-    const { run, file } = exercise('reviewer', verdict);
-    const result = run();
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, `${verdict}\n`);
-    assert.equal(result.stderr, '');
-    assert.equal(fs.readFileSync(file, 'utf8'), source('a + b'));
-  }
-});
-
-test('bad output and CLI failures give no handover, raw diagnostics or edit', posix, () => {
-  for (const [role, reply, status] of [
-    ['builder', 'a + b; private output'], ['builder', 'a + b', 2],
-    ['reviewer', 'private output\nVerdict: ready'], ['reviewer', 'Next: end'],
-    ['reviewer', 'Verdict: ready', 1], ['reviewer', ''],
+test('reject malformed replacements, unsafe text, unchanged files and nonzero CLI exits', posix, () => {
+  for (const [reply, status] of [
+    ['private output'], ['{"path":"other.txt","text":"oops"}'], ['["one","two"]'],
+    [JSON.stringify([original])], [JSON.stringify(['x'.repeat(4097)])],
+    [JSON.stringify(['ghp_' + 'x'.repeat(32)])], ['["Bonjour"]', 2],
   ]) {
-    const { run, file } = exercise(role, reply, status);
-    const before = fs.readFileSync(file);
-    const result = run();
+    const { result, read } = rig().build(reply, status);
     assert.equal(result.status, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, status ? /^Copilot CLI failed/ : /^Invalid/);
-    assert.doesNotMatch(result.stderr, /private/);
-    assert.deepEqual(fs.readFileSync(file), before);
+    assert.equal(read('work/hello.txt'), original);
+    assert.equal(read('1.md'), '');
+    assert.match(read('1.log'), status ? /^Copilot CLI failed/ : /^Invalid/);
+    assert.doesNotMatch(read('1.log'), /private/);
   }
 });
 
-test('refuse workflows, unrelated tasks and linked targets', posix, () => {
-  const { run, text, file } = exercise('builder', 'a + b');
-  for (const message of [text + '\nNext: end', text.replace(task, 'something else')]) {
-    assert.equal(run(message).status, 1);
+test('no verdict from CLI errors, chatter or workflow replies', posix, () => {
+  const { review, read } = rig().build('["Wrong"]');
+  for (const [i, reply] of ['private output\nVerdict: ready', 'Next: end', '', 'Verdict: ready'].entries()) {
+    const result = review(reply, i === 3 ? 1 : 0);
+    assert.equal(result.status, 1);
+    assert.equal(read(`${i + 2}.md`), '');
+    assert.doesNotMatch(read(`${i + 2}.log`), /private/);
   }
-  const other = `${path.dirname(file)}-outside`;
-  fs.renameSync(file, other);
-  fs.symlinkSync(other, file);
-  assert.equal(run().status, 1);
-  assert.equal(fs.readFileSync(other, 'utf8'), source('a - b'));
+});
+
+test('refuse workflows, paths, links and additional edits before calling Copilot', posix, () => {
+  const { build, calls, env } = rig();
+  const { at, review } = build('["Wrong"]');
+  const cwd = path.join(at, 'work');
+  const text = prompt({ ...JSON.parse(fs.readFileSync(path.join(at, 'task.json'))), steps: [] }, 'builder');
+  for (const [target, message] of [['hello.txt', text + '\nNext: end'], ['../hello.txt', text]]) {
+    const result = spawnSync(process.execPath, [worker, 'builder', target, message], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /standalone|project root/);
+  }
+  fs.writeFileSync(path.join(cwd, 'extra.txt'), 'private');
+  assert.equal(review('Verdict: ready').status, 1);
+  fs.unlinkSync(path.join(cwd, 'extra.txt'));
+  const file = path.join(cwd, 'hello.txt');
+  fs.unlinkSync(file);
+  fs.symlinkSync('other.txt', file);
+  assert.equal(review('Verdict: ready').status, 1);
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 1);
 });
