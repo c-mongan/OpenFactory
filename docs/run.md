@@ -1,5 +1,7 @@
 # Give a task to any agent
 
+[See the project overview and the Copilot repair cycle](diagrams/openfactory.md) or [download the editable Draw.io diagram](diagrams/openfactory.drawio).
+
 `run` hands one task to one agent of yours, apart from your own work, and keeps what the next one needs to go on.
 
 ```bash
