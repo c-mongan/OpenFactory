@@ -13,14 +13,16 @@ const posix = { skip: process.platform === 'win32' };
 const task = 'Replace the greeting with Bonjour.';
 const original = 'Hello everyone.\n';
 
-function rig() {
+const proposal = (after) => JSON.stringify([{ name: 'hello.txt', after }]);
+
+function rig(names = ['hello.txt']) {
   const dir = commit(project({ 'hello.txt': original, 'other.txt': 'private contents' }));
   const home = project({}, { git: false });
   const bin = project({}, { git: false });
   fs.symlinkSync(process.execPath, path.join(bin, 'node'));
   fs.symlinkSync(program('git', dir), path.join(bin, 'git'));
   const env = { ...process.env, PATH: bin, OPENFACTORY_HOME: home, PRIVATE_MARKER: 'private' };
-  const command = (role) => [worker, role, 'hello.txt', '{task}'];
+  const command = (role) => [worker, role, ...names, '{task}'];
   const config = { name: 'fake', command: process.execPath, run: { builder: command('builder'), reviewer: command('reviewer') } };
   fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers: [config] }));
   const calls = path.join(bin, 'calls');
@@ -55,7 +57,7 @@ function rig() {
 for (const [after, verdict] of [['Bonjour.\n', 'ready'], ['Goodbye.\n', 'not ready']]) {
   test(`OpenFactory reviews the actual text change as ${verdict}`, posix, () => {
     const { build, dir, calls } = rig();
-    const { result, review, read } = build(JSON.stringify([after]));
+    const { result, review, read } = build(proposal(after));
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(read('work/hello.txt'), after);
     assert.equal(read('1.md'), 'Done: updated hello.txt. Tests not run by the worker.\n');
@@ -70,8 +72,8 @@ for (const [after, verdict] of [['Bonjour.\n', 'ready'], ['Goodbye.\n', 'not rea
     assert.equal(read('work/hello.txt'), after);
     assert.equal(fs.readFileSync(path.join(dir, 'hello.txt'), 'utf8'), original);
     const requests = fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-    const input = { task, target: 'hello.txt', before: original };
-    assert.deepEqual(requests.map((r) => r.input), [input, { ...input, after }]);
+    const file = { name: 'hello.txt', before: original };
+    assert.deepEqual(requests.map((r) => r.input), [{ task, files: [file] }, { task, files: [{ ...file, after }] }]);
     assert.notEqual(requests[0].cwd, requests[1].cwd);
   });
 }
@@ -79,8 +81,8 @@ for (const [after, verdict] of [['Bonjour.\n', 'ready'], ['Goodbye.\n', 'not rea
 test('reject malformed replacements, unsafe text, unchanged files and nonzero CLI exits', posix, () => {
   for (const [reply, status] of [
     ['private output'], ['{"path":"other.txt","text":"oops"}'], ['["one","two"]'],
-    [JSON.stringify([original])], [JSON.stringify(['x'.repeat(4097)])],
-    [JSON.stringify(['ghp_' + 'x'.repeat(32)])], ['["Bonjour"]', 2],
+    [proposal(original)], [proposal('x'.repeat(4097))],
+    [proposal('ghp_' + 'x'.repeat(32))], [proposal('Bonjour'), 2],
   ]) {
     const { result, read } = rig().build(reply, status);
     assert.equal(result.status, 1);
@@ -92,7 +94,7 @@ test('reject malformed replacements, unsafe text, unchanged files and nonzero CL
 });
 
 test('no verdict from CLI errors, chatter or workflow replies', posix, () => {
-  const { review, read } = rig().build('["Wrong"]');
+  const { review, read } = rig().build(proposal('Wrong'));
   for (const [i, reply] of ['private output\nVerdict: ready', 'Next: end', '', 'Verdict: ready'].entries()) {
     const result = review(reply, i === 3 ? 1 : 0);
     assert.equal(result.status, 1);
@@ -103,7 +105,7 @@ test('no verdict from CLI errors, chatter or workflow replies', posix, () => {
 
 test('refuse workflows, paths, links, keys and unreviewed changes before calling Copilot', posix, () => {
   const { build, calls, env } = rig();
-  const { at, review } = build('["Wrong"]');
+  const { at, review } = build(proposal('Wrong'));
   const cwd = path.join(at, 'work');
   const text = prompt({ ...JSON.parse(fs.readFileSync(path.join(at, 'task.json'))), steps: [] }, 'builder');
   for (const [target, message] of [['hello.txt', text + '\nNext: end'], ['../hello.txt', text]]) {
@@ -124,4 +126,46 @@ test('refuse workflows, paths, links, keys and unreviewed changes before calling
   fs.symlinkSync('other.txt', file);
   assert.equal(review('Verdict: ready').status, 1);
   assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 1);
+});
+
+test('multi-file build applies only validated replacements; reviewer receives only changed files', posix, () => {
+  const { build, calls } = rig(['hello.txt', 'other.txt']);
+  const { result, review, read } = build(proposal('Bonjour.\n'));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(review('Verdict: ready').status, 0);
+  assert.equal(read('work/other.txt'), 'private contents');
+  const [builder, reviewer] = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line).input);
+  assert.deepEqual(builder.files.map(file => file.name), ['hello.txt', 'other.txt']);
+  assert.deepEqual(reviewer.files, [{ name: 'hello.txt', before: original, after: 'Bonjour.\n' }]);
+});
+
+test('invalid later replacements never partially change an earlier file', posix, () => {
+  for (const entry of [
+    { name: 'other.txt', after: '\0' },
+    { name: 'unknown.txt', after: 'not permitted' },
+    { name: 'hello.txt', after: 'duplicate' },
+  ]) {
+    const { result, read } = rig(['hello.txt', 'other.txt']).build(JSON.stringify([
+      { name: 'hello.txt', after: 'Bonjour.\n' }, entry,
+    ]));
+    assert.equal(result.status, 1);
+    assert.equal(read('work/hello.txt'), original);
+    assert.equal(read('work/other.txt'), 'private contents');
+    assert.match(read('1.log'), /^Invalid/);
+  }
+});
+
+test('multi-file build applies two replacements and rejects unrelated reviewer edits', posix, () => {
+  const { build, calls } = rig(['hello.txt', 'other.txt']);
+  const { result, review, read, at } = build(JSON.stringify([
+    { name: 'hello.txt', after: 'Bonjour.\n' },
+    { name: 'other.txt', after: 'Second edit.\n' },
+  ]));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(read('work/hello.txt'), 'Bonjour.\n');
+  assert.equal(read('work/other.txt'), 'Second edit.\n');
+  assert.equal(review('Verdict: ready').status, 0);
+  fs.writeFileSync(path.join(at, 'work/extra.txt'), 'Not allowlisted');
+  assert.equal(review('Verdict: ready').status, 1);
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 2);
 });

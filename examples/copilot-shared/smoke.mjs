@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runtimeEnv } from './task.mjs';
+
+const cli = fileURLToPath(new URL('../../src/cli.mjs', import.meta.url));
+const files = ['price.txt', 'fee.txt'];
+const task = 'Fix both text files. Set price.txt to exactly 12 and fee.txt to exactly 3. Both must be correct; the total must be 15. Do not add spaces or newlines.';
+const before = ['8', '2'];
+const corrected = ['12', '3'];
+const wrong = ['12', '4'];
+
+export function smoke(entry) {
+  if (process.argv.length !== 3 || process.argv[2] !== '--live') {
+    console.error('Pass --live to send the synthetic build and two reviews to Copilot.');
+    process.exitCode = 1;
+    return;
+  }
+  const worker = fileURLToPath(entry);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'of-copilot-smoke-'));
+  const home = path.join(root, 'home');
+  const project = path.join(root, 'project');
+  const env = { ...runtimeEnv(), OPENFACTORY_HOME: home, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+  const contents = dir => files.map(name => fs.readFileSync(path.join(dir, name), 'utf8'));
+  const write = (dir, values) => files.forEach((name, i) => fs.writeFileSync(path.join(dir, name), values[i]));
+  const total = values => values.map(Number).reduce((a, b) => a + b, 0);
+  function execute(expected, command, ...args) {
+    const result = spawnSync(command, args, {
+      cwd: project, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 135_000,
+    });
+    assert.equal(result.status, expected, result.error?.message ?? `${result.stdout}\n${result.stderr}`);
+    return result.stdout;
+  }
+  function run(expected, ...args) {
+    return execute(expected, process.execPath, cli, 'run', ...args, '--with', 'toy');
+  }
+
+  try {
+    fs.mkdirSync(home);
+    fs.mkdirSync(project);
+    const forRole = role => [worker, role, ...files, '{task}'];
+    const config = { name: 'toy', command: process.execPath, minutes: 2, run: {
+      builder: forRole('builder'), reviewer: forRole('reviewer'),
+    } };
+    fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers: [config] }));
+    write(project, before);
+    execute(0, 'git', 'init', '-q');
+    execute(0, 'git', 'add', '--', ...files);
+    execute(0, 'git', '-c', 'user.name=Toy', '-c', 'user.email=toy@example.org', 'commit', '-qm', 'Start');
+    assert.equal(total(contents(project)), 10);
+
+    run(0, task);
+    const runs = path.join(home, 'runs');
+    const [id] = fs.readdirSync(runs);
+    const dir = path.join(runs, id);
+    const step = n => JSON.parse(fs.readFileSync(path.join(dir, `${n}.json`), 'utf8'));
+    const work = path.join(dir, 'work');
+    assert.deepEqual(contents(work), corrected);
+    assert.equal(total(contents(work)), 15);
+    assert.equal(step(1).changed, true);
+    console.log('Builder changed both files. The known fixture total went from 10 to 15.');
+
+    for (const [n, expected, values, verdict] of [
+      [2, 0, corrected, 'ready'], [3, 1, wrong, 'not ready'],
+    ]) {
+      if (expected) {
+        write(work, values);
+        assert.equal(total(contents(work)), 16);
+      }
+      const report = run(expected, '--on', id, '--as', 'reviewer');
+      const review = step(n);
+      assert.equal(review.ok, true, report);
+      assert.equal(review.handover, `Verdict: ${verdict}`);
+      assert.equal(review.verdict, verdict);
+      assert.equal(review.changed, false);
+      assert.deepEqual(contents(work), values);
+      console.log(`${review.handover}. Reviewer changed no files.`);
+    }
+    assert.deepEqual(contents(project), before);
+    assert.deepEqual(fs.readdirSync(work).sort(), ['.git', ...[...files].sort()]);
+    console.log('Original project unchanged.');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
