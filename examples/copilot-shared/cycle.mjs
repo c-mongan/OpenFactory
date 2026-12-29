@@ -31,48 +31,45 @@ function check(dir) {
 }
 
 export function cycle(workers) {
-  withSmoke([file], workers, ({ createProject, run, start, write }) => {
+  withSmoke([file], workers, ({ createProject, run, start, write, repair }) => {
     const project = createProject('project', [original]);
     const baseline = check(project);
     assert.deepEqual(baseline.fees, [799, 0, 0, 0]);
     console.log(`Baseline test failed (subtotal→fee in cents): ${summary(baseline.fees)}; expected ${summary(expectedFees)}.`);
 
-    function build(from, prompt) {
-      const candidate = start(from, 'copilot-cli', prompt);
-      const step = candidate.step(1);
+    const candidate = start(project, 'copilot-cli', task);
+    function verifyBuild(n) {
+      const step = candidate.step(n);
       assert.ok(step.ok && step.changed && step.worker === 'copilot-cli' && step.role === 'builder',
         'Expected a successful Copilot CLI build that changed files.');
       const result = check(candidate.work);
       assert.deepEqual(result.fees, expectedFees, 'Builder candidate failed the shipping behavior test.');
-      console.log(`${candidate.id}/1 copilot-cli builder: test passed (${summary(result.fees)}); SHA-256 ${digest(result.bytes)}.`);
-      return { ...candidate, ...result };
+      console.log(`${candidate.id}/${n} copilot-cli builder: test passed (${summary(result.fees)}); SHA-256 ${digest(result.bytes)}.`);
+      return result.bytes;
     }
 
-    function review(from, candidate, bytes, verdict) {
-      const report = run(from, verdict === 'ready' ? 0 : 1, 'copilot-sdk', '--on', candidate.id, '--as', 'reviewer');
-      const step = candidate.step(2);
+    function review(n, bytes, verdict) {
+      const report = run(project, verdict === 'ready' ? 0 : 1, 'copilot-sdk', '--on', candidate.id, '--as', 'reviewer');
+      const step = candidate.step(n);
       assert.ok(step.ok && !step.changed && step.worker === 'copilot-sdk' && step.role === 'reviewer' &&
         step.handover === `Verdict: ${verdict}` && step.verdict === verdict, report);
       assert.deepEqual(check(candidate.work).bytes, bytes, 'Reviewed bytes differ from tested bytes.');
-      console.log(`${candidate.id}/2 copilot-sdk reviewer: ${step.handover}; same SHA-256 ${digest(bytes)}, no edits.`);
+      console.log(`${candidate.id}/${n} copilot-sdk reviewer: ${step.handover}; same SHA-256 ${digest(bytes)}, no edits.`);
     }
 
-    const initial = build(project, task);
-    write(initial.work, [seeded]);
-    const negative = check(initial.work);
+    verifyBuild(1);
+    write(candidate.work, [seeded]);
+    const negative = check(candidate.work);
     assert.deepEqual(negative.fees, [499, 499, 499, 0]);
     console.log(`Harness seeded the negative control (not a worker edit): test failed. At 5000 cents expected 0, got ${negative.fees[2]}; SHA-256 ${digest(negative.bytes)}.`);
-    review(project, initial, negative.bytes, 'not ready');
+    review(2, negative.bytes, 'not ready');
 
-    const repairBase = createProject('repair', [negative.bytes]);
     const feedback = `The previous review was not ready. The host test at subtotal 5000 cents expected fee 0 but got ${negative.fees[2]} cents.`;
-    console.log(`Starting a new repair task from seeded SHA-256 ${digest(negative.bytes)}. ${feedback}`);
-    const repaired = build(repairBase, `${task} ${feedback}`);
-    assert.notEqual(repaired.id, initial.id);
-    review(repairBase, repaired, repaired.bytes, 'ready');
+    console.log(`Resuming ${candidate.id} from rejected SHA-256 ${digest(negative.bytes)}. ${feedback}`);
+    repair(project, 'copilot-cli', candidate.id, digest(negative.bytes), feedback);
+    review(4, verifyBuild(3), 'ready');
     assert.deepEqual(check(project).bytes, baseline.bytes);
-    assert.deepEqual(check(repairBase).bytes, negative.bytes);
-    console.log('Mixed cycle passed. Both synthetic source projects are unchanged.');
+    console.log('Mixed cycle passed. Original project unchanged.');
   });
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,9 +42,9 @@ function replacements(reply, files) {
     if (!file || Object.keys(entry).length !== 2) return null;
     let after = entry.after;
     if (file.name.endsWith('.json') && after !== null && typeof after === 'object') {
-      after = JSON.stringify(after) + (file.before.endsWith('\n') ? '\n' : '');
+      after = JSON.stringify(after) + (file.current.endsWith('\n') ? '\n' : '');
     }
-    if (!safe(after) || after === file.before) return null;
+    if (!safe(after) || after === file.current) return null;
     changes.push({ file, after });
     byName.delete(file.name);
   }
@@ -58,7 +59,12 @@ export const runtimeEnv = () => {
 async function run(ask, transport, [role, ...args]) {
   const review = role === 'reviewer';
   const text = args.pop();
-  const names = args;
+  const repair = role === 'builder' && args[0] === '--repair';
+  const [, digest, feedback] = args;
+  const names = repair ? args.slice(3) : args;
+  if (repair && (names.length !== 1 || !/^[a-f0-9]{64}$/.test(digest) || !safe(feedback))) {
+    return 'Repair requires one reviewed file, its digest and test feedback.';
+  }
   const [header, label, task, instructions] = text?.split('\n\n', 4) ?? [];
   const base = /made from commit ([a-f0-9]{40}|[a-f0-9]{64})\./.exec(header)?.[1];
   const standalone = review
@@ -78,7 +84,8 @@ async function run(ask, transport, [role, ...args]) {
   }
   const status = () => readGit('status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=none');
   const initial = status();
-  if (initial === null || (!review && initial !== '')) {
+  const needsEdits = review || repair;
+  if (initial === null || (!needsEdits && initial !== '')) {
     return 'Expected a clean build or only unstaged edits to allowlisted files.';
   }
   const files = [];
@@ -95,8 +102,11 @@ async function run(ask, transport, [role, ...args]) {
       if (file.current === null) return 'Expected small, unchanged-identity UTF-8 text files without keys or links.';
     }
     const changed = files.filter(file => file.current !== file.before);
-    const expected = review ? changed.map(file => ` M ${file.name}`).sort() : [];
-    if ((review && !changed.length) || (!review && changed.length) ||
+    if (repair && createHash('sha256').update(files[0].current).digest('hex') !== digest) {
+      return 'Rejected file changed since review.';
+    }
+    const expected = changed.map(file => ` M ${file.name}`).sort();
+    if (needsEdits !== (changed.length > 0) ||
         initial.split('\0').filter(Boolean).sort().join('\0') !== expected.join('\0')) {
       return 'Expected a clean build or only unstaged edits to allowlisted files.';
     }
@@ -104,8 +114,8 @@ async function run(ask, transport, [role, ...args]) {
       ? 'Check the complete task against all supplied files, including unchanged files. Reject incomplete changes. Reply with exactly one of the following lines, with no Markdown, explanation, or added punctuation:\nVerdict: ready\nVerdict: not ready'
       : 'Edit only the supplied files to meet the task. Return ONLY a JSON array of {"name":"exact filename","after":"full replacement text"} objects for changed files. Preserve final newlines. No Markdown.' +
         (names.some(name => name.endsWith('.json')) ? ' For JSON objects and arrays in .json files, put the JSON value directly in after, NOT a quoted string. Example: [{"name":"example.json","after":{"count":1}}]' : '');
-    const input = { task, files: files.map(({ name, before, current }) =>
-      ({ name, before, ...(review && { after: current }) })) };
+    const input = { task: repair ? `${task} ${feedback}` : task, files: files.map(({ name, before, current }) =>
+      ({ name, before: repair ? current : before, ...(review && { after: current }) })) };
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'of-copilot-'));
     let reply;
     try {

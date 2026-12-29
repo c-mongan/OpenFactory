@@ -52,7 +52,7 @@ function rig(names = ['hello.txt'], files = { 'hello.txt': original, 'other.txt'
       respond(answer, code);
       return run('--on', id, '--as', 'reviewer');
     };
-    return { result, review, read, at };
+    return { result, review, read, at, resume: () => run('--on', id) };
   };
   return { build, dir, calls, env };
 }
@@ -129,6 +129,17 @@ test('refuse workflows, paths, links, keys and unreviewed changes before calling
   fs.symlinkSync('other.txt', file);
   assert.equal(review('Verdict: ready').status, 1);
   assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 1);
+});
+
+test('a rejection alone does not authorize the ordinary builder to overwrite dirty files', posix, () => {
+  const { build, calls } = rig();
+  const { review, resume, read } = build(proposal('Wrong'));
+  assert.equal(review('Verdict: not ready').status, 1);
+  assert.equal(JSON.parse(read('2.json')).verdict, 'not ready');
+  assert.equal(resume().status, 1);
+  assert.match(read('3.log'), /Expected a clean build/);
+  assert.equal(read('work/hello.txt'), 'Wrong');
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 2);
 });
 
 test('reviewer can distinguish an omitted edit from a file that already meets the task', posix, () => {

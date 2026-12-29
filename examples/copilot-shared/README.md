@@ -13,8 +13,10 @@ for the builder and reviewer.
 - Use only public or synthetic material you have permission to send to
   Copilot. The worker rejects recognized keys, but cannot find every secret.
 
-The builder starts from the clean task worktree. It sends the task and each
-authorized file's original text. Copilot proposes a JSON array of objects
+By default the builder requires a clean task worktree. It sends the task
+and each authorized file's original text. The mixed cycle's single repair
+instead sends the rejected file's current text and host test feedback.
+Copilot proposes a JSON array of objects
 with `name` and `after` fields. For `.json` files, `after` can be a JSON
 object or array instead of escaped text. The worker writes those values as
 compact JSON and preserves the presence of a final newline. It checks every proposal before
@@ -38,8 +40,8 @@ checkout root:
 node examples/copilot-shared/cycle.mjs --live
 ```
 
-This makes two Copilot CLI builds and two fresh Copilot SDK reviews using
-standalone OpenFactory runs. The fixture is a shop's synthetic shipping
+This runs two Copilot CLI builds and two fresh Copilot SDK reviews on
+one OpenFactory task and worktree. The fixture is a shop's synthetic shipping
 policy. The host tests the fees below, at, and above the free-shipping
 threshold by parsing JSON as data. It never executes worker output.
 
@@ -48,14 +50,17 @@ threshold by parsing JSON as data. It never executes worker output.
 2. The harness replaces that candidate with a known off-by-one policy.
    This fault is not a worker edit. The host test must fail at 5,000 cents
    and the SDK reviewer must return `Verdict: not ready`.
-3. A new, clean OpenFactory task starts from a disposable commit of that
-   faulty policy. The CLI builder receives the failed test result and
-   must repair it. The test must pass, and a fresh SDK reviewer must
-   return `Verdict: ready` without changing the tested bytes.
+3. Only after a successful `not ready` review, the harness runs `--on <id>`
+   with the failed test result and the rejected file's SHA-256. This permits
+   one repair in the temporary worker configuration. If the file changed
+   since review, the worker stops before sending it to Copilot.
+4. The repaired policy must pass all four cases. A fresh SDK reviewer
+   checks it against the original commit and must return `Verdict: ready`
+   without changing the tested bytes.
 
 The terminal shows the test outcome, OpenFactory task and step IDs, and
 candidate SHA-256 hashes. The harness stops on unexpected results and
-removes its temporary projects and run records. It sends only the
+removes its temporary project and run records. It sends only the
 synthetic task and authorized fixture data through the adapters. It
 does not push, publish, deploy, or create a schedule. The two existing
 smoke commands still run individually with `--live`.

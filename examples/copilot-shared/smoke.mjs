@@ -60,8 +60,21 @@ export function withSmoke(files, workers, exercise) {
         builder: forRole('builder'), reviewer: forRole('reviewer'),
       } };
     });
-    fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers: config }));
-    exercise({ createProject, run, start, write });
+    const configure = workers => fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers }));
+    configure(config);
+    function repair(project, worker, id, digest, feedback) {
+      assert.equal(files.length, 1);
+      const entry = config.find(w => w.name === worker);
+      const [script, role, ...args] = entry.run.builder;
+      const builder = [script, role, '--repair', digest, feedback, ...args];
+      configure([{ ...entry, run: { ...entry.run, builder } }]);
+      try {
+        run(project, 0, worker, '--on', id);
+      } finally {
+        configure(config);
+      }
+    }
+    exercise({ createProject, run, start, write, repair });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
