@@ -26,16 +26,19 @@ function rig(names = ['hello.txt']) {
   const config = { name: 'fake', command: process.execPath, run: { builder: command('builder'), reviewer: command('reviewer') } };
   fs.writeFileSync(path.join(home, 'workers.json'), JSON.stringify({ workers: [config] }));
   const calls = path.join(bin, 'calls');
-  const respond = (reply, status = 0) => fs.writeFileSync(path.join(bin, 'copilot'), `#!/usr/bin/env node
+  const respond = (reply, status = 0) => fs.writeFileSync(path.join(bin, 'response.json'), JSON.stringify({ reply, status }));
+  fs.writeFileSync(path.join(bin, 'copilot'), `#!/usr/bin/env node
     const args = process.argv.slice(2);
     const fs = require('node:fs');
+    const path = require('node:path');
+    const { reply, status } = JSON.parse(fs.readFileSync(path.join(__dirname, 'response.json'), 'utf8'));
     if (fs.readdirSync('.').length || process.env.PRIVATE_MARKER || process.env.OPENFACTORY_HOME ||
         !args.includes('--available-tools') || args[args.indexOf('--available-tools') + 1] !== '--disable-builtin-mcps' ||
         args.some(a => a.startsWith('--allow')) || args.at(-2) !== '-p') process.exit(9);
-    fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ cwd: process.cwd(), input: JSON.parse(args.at(-1).split('\\n').at(-1)) }) + '\\n');
+    fs.appendFileSync(path.join(__dirname, 'calls'), JSON.stringify({ cwd: process.cwd(), input: JSON.parse(args.at(-1).split('\\n').at(-1)) }) + '\\n');
     console.error('private log');
-    console.log(${JSON.stringify(reply)});
-    process.exitCode = ${status};
+    console.log(reply);
+    process.exitCode = status;
   `, { mode: 0o700 });
   const run = (...args) => spawnSync(process.execPath, [CLI, 'run', ...args, '--with', 'fake'], { cwd: dir, env, encoding: 'utf8' });
   const build = (reply, status) => {
