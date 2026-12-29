@@ -91,7 +91,21 @@ To add others, make `~/.openfactory/workers.json`:
 - **You sign in with each tool yourself.** The list refuses keys it recognises, and `run` never reads or keeps a sign-in.
 - **You or your lead choose who goes on.** `run` doesn't move to another account by itself. Check what your plans allow before you use several.
 
-The [Copilot CLI example](../examples/copilot-cli/README.md) builds and reviews one text file with a custom worker. It works with standalone tasks only.
+### Try Copilot on a GitHub checkout
+
+Run `npm test` from this OpenFactory checkout for the offline checks. They need no Copilot login or Azure account.
+For a live test, use the disposable project in either guide below. Live requests use your Copilot allowance.
+
+1. Choose the [Copilot CLI](../examples/copilot-cli/README.md) or [Copilot SDK](../examples/copilot-sdk/README.md) worker. To use both, put both entries in the same `workers` list with different names. Give both roles the same list of files.
+2. In a trusted GitHub project, write a short task in your own words. Only share files and text you have permission to send to Copilot.
+3. Run a standalone task with `--with <builder-name>`. Inspect the change and run your checks in the task worktree. Ask for a fresh review with `run --on <id> --as reviewer --with <reviewer-name>`.
+4. A local edit has no remote build. If you later publish a commit, use `gh run list --commit <full-sha>` in the GitHub project to find runs for that commit. A review verdict is not a test result.
+
+### Optional Azure Boards and Pipelines
+
+The [Azure DevOps adapter](../examples/azure-devops/README.md) reads existing records. It never changes a work item or starts a pipeline.
+Check the work item revision and decide what you can share. Do not pipe ticket text into a worker.
+For a pull request, check the merge commit the pipeline actually tested.
 
 ### Token counts from your own worker (experimental)
 
