@@ -56,6 +56,14 @@ test('SDK uses a fresh empty session with no tools or discovery and denies permi
   assert.equal(calls[3][1], prompt);
 });
 
+test('a denied permission cannot be followed by a successful verdict', async () => {
+  const { sdk, session } = runtime({ create: options => {
+    options.permissions.onRequest({ kind: 'shell' });
+    return session;
+  } });
+  assert.equal(await askSdk(sdk, prompt, cwd), null);
+});
+
 test('SDK send errors give no reply and abort the session before stopping the client', async () => {
   const { sdk, calls } = runtime({ send: () => { throw new Error('not for worker logs'); } });
   assert.equal(await askSdk(sdk, prompt, cwd), null);

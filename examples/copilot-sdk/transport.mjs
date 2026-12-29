@@ -18,6 +18,7 @@ export async function askSdk({ CopilotClient, RuntimeConnection }, prompt, cwd, 
   let session;
   let reply;
   let expired = false;
+  let denied = false;
   try {
     reply = await bound(async () => {
       session = await client.createSession({
@@ -25,10 +26,13 @@ export async function askSdk({ CopilotClient, RuntimeConnection }, prompt, cwd, 
         enableConfigDiscovery: false,
         tools: { availableTools: [] },
         mcp: { servers: {} },
-        permissions: { onRequest: () => ({ kind: 'reject' }) },
+        permissions: { onRequest() {
+          denied = true;
+          return { kind: 'reject' };
+        } },
         execution: { limits: { maxAiCredits: 30 } },
       });
-      if (expired) return;
+      if (expired || denied) return;
       return (await session.sendAndWait(prompt, deadline))?.data?.content;
     }, deadline);
   } catch {
@@ -41,5 +45,5 @@ export async function askSdk({ CopilotClient, RuntimeConnection }, prompt, cwd, 
     await bound(() => client.forceStop(), cleanup).catch(() => {});
     return null;
   }
-  return typeof reply === 'string' ? reply : null;
+  return !denied && typeof reply === 'string' ? reply : null;
 }

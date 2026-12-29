@@ -108,7 +108,7 @@ test('refuse workflows, paths, links, keys and unreviewed changes before calling
   const { at, review } = build(proposal('Wrong'));
   const cwd = path.join(at, 'work');
   const text = prompt({ ...JSON.parse(fs.readFileSync(path.join(at, 'task.json'))), steps: [] }, 'builder');
-  for (const [target, message] of [['hello.txt', text + '\nNext: end'], ['../hello.txt', text]]) {
+  for (const [target, message] of [['hello.txt', text + '\nNext: end'], ['../hello.txt', text], [`ghp_${'x'.repeat(32)}.txt`, text]]) {
     const result = spawnSync(process.execPath, [worker, 'builder', target, message], { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /standalone|project root/);

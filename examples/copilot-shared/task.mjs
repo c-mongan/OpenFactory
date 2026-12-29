@@ -64,7 +64,7 @@ async function run(ask, transport, [role, ...args]) {
   }
   const unique = new Set(names.map(name => name.toLowerCase()));
   if (!names.length || names.length > maxFiles || unique.size !== names.length ||
-      names.some(name => !fileName.test(name)) || !O_NOFOLLOW) {
+      names.some(name => !fileName.test(name) || !safe(name)) || !O_NOFOLLOW) {
     return 'Choose one to four distinct supported text files in the project root on a POSIX system.';
   }
   const atBase = () => readGit('rev-parse', 'HEAD') === `${base}\n`;
