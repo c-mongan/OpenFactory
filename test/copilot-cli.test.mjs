@@ -131,7 +131,7 @@ test('refuse workflows, paths, links, keys and unreviewed changes before calling
   assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 1);
 });
 
-test('multi-file build applies only validated replacements; reviewer receives only changed files', posix, () => {
+test('reviewer can distinguish an omitted edit from a file that already meets the task', posix, () => {
   const { build, calls } = rig(['hello.txt', 'other.txt']);
   const { result, review, read } = build(proposal('Bonjour.\n'));
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -139,7 +139,10 @@ test('multi-file build applies only validated replacements; reviewer receives on
   assert.equal(read('work/other.txt'), 'private contents');
   const [builder, reviewer] = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line).input);
   assert.deepEqual(builder.files.map(file => file.name), ['hello.txt', 'other.txt']);
-  assert.deepEqual(reviewer.files, [{ name: 'hello.txt', before: original, after: 'Bonjour.\n' }]);
+  assert.deepEqual(reviewer.files, [
+    { name: 'hello.txt', before: original, after: 'Bonjour.\n' },
+    { name: 'other.txt', before: 'private contents', after: 'private contents' },
+  ]);
 });
 
 test('invalid later replacements never partially change an earlier file', posix, () => {

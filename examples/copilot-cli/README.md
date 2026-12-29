@@ -6,8 +6,8 @@ for live work. Tested with GitHub Copilot CLI 1.0.129.
 
 **Use only public or synthetic material you have permission to share.**
 The builder sends the task, each chosen file name, and the full original
-text to Copilot. The reviewer sends the original and edited text for the
-changed files only. The prompt appears in process arguments. The worker
+text to Copilot. The reviewer sends both versions of every listed file,
+including unchanged files. The prompt appears in process arguments. The worker
 rejects keys OpenFactory recognizes, but cannot catch every secret.
 
 ## Run the example

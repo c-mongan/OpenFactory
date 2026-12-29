@@ -19,9 +19,9 @@ with `name` and `after` fields. The worker checks every proposal before
 writing any replacement. Unchanged files can be omitted. The worker does
 not run the project's code, run tests, or commit. Inspect edits before use.
 
-The reviewer reads only unstaged changes to the listed files against the
-starting commit. It sends the task and the before and after text of those
-changes to a new Copilot session. The reviewer opens files read-only and
+The reviewer accepts only unstaged changes to listed files. It sends the task
+and both versions of every listed file to a new Copilot session. This lets it
+check whether the builder missed a required edit. It opens files read-only and
 accepts only `Verdict: ready` or `Verdict: not ready`. The second verdict
 makes OpenFactory exit with status 1. A failed call or invalid reply produces
 no handover.

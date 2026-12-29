@@ -96,9 +96,9 @@ async function run(ask, transport, [role, ...args]) {
       return 'Expected a clean build or only unstaged edits to allowlisted files.';
     }
     const request = review
-      ? 'Review these actual changes against the task. Reply with exactly one of the following lines, with no Markdown, explanation, or added punctuation:\nVerdict: ready\nVerdict: not ready'
+      ? 'Check the complete task against all supplied files, including unchanged files. Reject incomplete changes. Reply with exactly one of the following lines, with no Markdown, explanation, or added punctuation:\nVerdict: ready\nVerdict: not ready'
       : 'Edit only the supplied files to meet the task. Return ONLY a JSON array of {"name":"exact filename","after":"full replacement text"} objects for changed files. Preserve final newlines. No Markdown.';
-    const input = { task, files: (review ? changed : files).map(({ name, before, current }) =>
+    const input = { task, files: files.map(({ name, before, current }) =>
       ({ name, before, ...(review && { after: current }) })) };
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'of-copilot-'));
     let reply;
