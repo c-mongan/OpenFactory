@@ -1,9 +1,10 @@
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { AzureDevOpsReadError, readBuildEvidence, readWorkItem } from './reader.mjs';
 
 const usage = `Usage:
   node examples/azure-devops/cli.mjs work-item --org ORG --project PROJECT --id ID
-  node examples/azure-devops/cli.mjs build-evidence --org ORG --project PROJECT --build-id ID --repo-id GUID --definition-id ID --ref REF --sha SHA
+  node examples/azure-devops/cli.mjs build-evidence --org ORG --project PROJECT --build-id ID --repo-id GUID_OR_OWNER/NAME --definition-id ID --ref REF --sha SHA
 `;
 
 const flags = {
@@ -56,6 +57,6 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.exitCode = await main(process.argv.slice(2));
 }

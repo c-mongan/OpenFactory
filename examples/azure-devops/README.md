@@ -30,7 +30,9 @@ node examples/azure-devops/cli.mjs build-evidence \
   --ref refs/heads/main --sha 0123456789abcdef0123456789abcdef01234567
 ```
 
-Supply the project name, the Azure Repos Git repository GUID, the pipeline definition ID, the full case-sensitive Git ref, and the full 40-character commit SHA you expect. Use the commit you want evidence for, not a SHA copied from the build you are checking. This example accepts safe project names, not project GUIDs, and only Azure Repos Git builds. On a PR build, `sourceVersion` can be the merge commit rather than the PR head. The reader never substitutes one for the other.
+Use `--repo-id owner/name` for [GitHub projects built by Azure Pipelines](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/github?view=azure-devops) where the Build API reports `repository.type` as `GitHub` and `repository.id` as `owner/name`. Other GitHub ID formats do not count. For Azure Repos Git, use the repository GUID. This command does not read GitHub Actions.
+
+Supply the project name, not the project GUID. Use the expected pipeline definition ID, full case-sensitive Git ref, and full 40-character commit SHA. Do not copy the SHA from the build you are checking. On a PR build, `sourceVersion` can be the merge commit rather than the PR head. The reader never substitutes one for the other.
 
 `status: "valid"` means the named build belongs to that project and definition, reports that exact repository, ref, and commit, and is `completed` and `succeeded`. `status: "wait"` means the matching build has not completed. `status: "invalid"` covers missing or incomplete evidence, a mismatch, a different commit (`stale`), deletion, and unsuccessful results including `partiallySucceeded`. This is build metadata, not proof that any test ran or passed. It does not verify checkout behavior, pipeline steps, settings, or artifacts.
 

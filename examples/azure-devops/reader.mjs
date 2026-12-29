@@ -11,7 +11,7 @@ const stateField = 'System.State';
 const projectField = 'System.TeamProject';
 
 const messages = {
-  input: 'Supply an explicit Azure DevOps organization, project and positive integer ID. Build evidence also needs a repository GUID, definition ID, full ref and 40-character commit SHA.',
+  input: 'Supply an explicit Azure DevOps organization, project and positive integer ID. Build evidence also needs a repository GUID or GitHub owner/name, definition ID, full ref and 40-character commit SHA.',
   auth: 'Could not get an Azure DevOps token from the active Azure CLI account.',
   unauthorized: 'Azure DevOps rejected the active Azure CLI account (401).',
   forbidden: 'The active Azure CLI account cannot read this resource (403).',
@@ -36,6 +36,11 @@ function fail(code) {
 const matches = (value, pattern) => typeof value === 'string' && pattern.exec(value)?.[0] === value;
 const positiveId = (value) => Number.isInteger(value) && value >= 1 && value <= 2_147_483_647;
 const guid = (value) => matches(value, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
+function repositoryType(id) {
+  if (guid(id)) return 'TfsGit';
+  if (matches(id, /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i)) return 'GitHub';
+  return null;
+}
 const commit = (value) => matches(value, /^[a-f0-9]{40}$/i) && !/^0+$/.test(value);
 const same = (value, expected) => typeof value === 'string' && value.toLowerCase() === expected.toLowerCase();
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -163,11 +168,11 @@ const invalid = (reason) => ({ status: 'invalid', reason });
 
 function buildVerdict(build, expected) {
   if (!object(build) || !positiveId(build.id) || !positiveId(build.definition?.id) ||
-      !guid(build.repository?.id) || typeof build.repository?.type !== 'string' ||
+      !repositoryType(build.repository?.id) || typeof build.repository?.type !== 'string' ||
       typeof build.project?.name !== 'string' || !gitRef(build.sourceBranch) || !commit(build.sourceVersion) ||
       (build.deleted !== undefined && typeof build.deleted !== 'boolean')) return invalid('partial');
   if (build.id !== expected.buildId || !same(build.project.name, expected.project) ||
-      build.definition.id !== expected.definitionId || build.repository.type !== 'TfsGit' ||
+      build.definition.id !== expected.definitionId || build.repository.type !== repositoryType(expected.repositoryId) ||
       !same(build.repository.id, expected.repositoryId) || build.sourceBranch !== expected.ref) return invalid('mismatch');
   if (!same(build.sourceVersion, expected.sha)) return invalid('stale');
   if (build.deleted) return invalid('deleted');
@@ -193,7 +198,7 @@ function buildVerdict(build, expected) {
 export async function readBuildEvidence(target, dependencies) {
   const { org, project, buildId, repositoryId, definitionId, ref, sha } = target ?? {};
   const url = apiUrl(org, project, 'build/builds', buildId);
-  if (!guid(repositoryId) || !positiveId(definitionId) || !gitRef(ref) || !commit(sha)) fail('input');
+  if (!repositoryType(repositoryId) || !positiveId(definitionId) || !gitRef(ref) || !commit(sha)) fail('input');
   let verdict;
   try {
     const build = await get(url, dependencies);

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { ROOT, project } from './helpers.mjs';
 import { main } from '../examples/azure-devops/cli.mjs';
 import { readBuildEvidence, readWorkItem } from '../examples/azure-devops/reader.mjs';
 
@@ -100,6 +104,24 @@ test('reads one Build API record and accepts only the exact completed successful
       buildStatus: 'completed', buildResult: 'succeeded',
     },
   });
+});
+
+test('GitHub pipeline evidence binds the provider, owner, repository and SHA', async () => {
+  const target = { ...buildTarget, repositoryId: 'demo/notes' };
+  const repository = { id: 'Demo/Notes', type: 'GitHub' };
+  const check = (change) => readBuildEvidence(target, mocked(reply({ ...build, repository, ...change })));
+  assert.equal((await check({})).evidence.repositoryId, 'demo/notes');
+  assert.equal((await check({ repository: { ...repository, type: 'TfsGit' } })).status, 'invalid');
+  assert.equal((await check({ repository: { ...repository, id: 'other/Notes' } })).status, 'invalid');
+  assert.equal((await check({ sourceVersion: 'a'.repeat(40) })).reason, 'stale');
+});
+
+test('the CLI starts through a linked checkout', { skip: process.platform === 'win32' }, () => {
+  const alias = path.join(project({}, { git: false }), 'checkout');
+  fs.symlinkSync(ROOT, alias);
+  const result = spawnSync(process.execPath, [path.join(alias, 'examples/azure-devops/cli.mjs'), '--help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /build-evidence/);
 });
 
 test('classifies mismatched, stale, partial, deleted, unsuccessful and waiting builds', async () => {
