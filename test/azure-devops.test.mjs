@@ -124,6 +124,21 @@ test('the CLI starts through a linked checkout', { skip: process.platform === 'w
   assert.match(result.stdout, /build-evidence/);
 });
 
+test('importing the CLI from stdin does not resolve stdin as a filename', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], {
+    cwd: ROOT, input: "import { main } from './examples/azure-devops/cli.mjs'; console.log(typeof main);", encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'function');
+});
+
+test('GitHub refs preserve punctuation and non-ASCII names without loosening the exact comparison', async () => {
+  const target = { ...buildTarget, repositoryId: 'demo/notes', ref: 'refs/heads/fix/café+issue#123' };
+  const record = { ...build, repository: { id: target.repositoryId, type: 'GitHub' }, sourceBranch: target.ref };
+  assert.equal((await readBuildEvidence(target, mocked(reply(record)))).status, 'valid');
+  assert.equal((await readBuildEvidence(target, mocked(reply({ ...record, sourceBranch: target.ref + '4' })))).reason, 'mismatch');
+});
+
 test('classifies mismatched, stale, partial, deleted, unsuccessful and waiting builds', async () => {
   for (const [changed, status, reason] of [
     [{ id: 313 }, 'invalid', 'mismatch'],
@@ -164,6 +179,7 @@ test('rejects invalid targets before consulting credentials or fetch', async () 
   for (const changed of [
     { repositoryId: 'repo' }, { definitionId: '5' }, { ref: 'main' }, { ref: 'refs/heads/a/../b' },
     { ref: 'refs/heads/a.lock' }, { ref: 'refs/heads/a//b' }, { sha: 'abcd' }, { sha: '0'.repeat(40) },
+    ...['a:b', 'a b', 'a@{b', 'a~', 'a^', 'a*', 'a?', 'a[b', 'a\\b', 'a\n'].map(name => ({ ref: `refs/heads/${name}` })),
   ]) {
     await assert.rejects(readBuildEvidence({ ...buildTarget, ...changed }, dependencies), { code: 'input' });
   }

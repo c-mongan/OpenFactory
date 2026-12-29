@@ -46,9 +46,9 @@ const same = (value, expected) => typeof value === 'string' && value.toLowerCase
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function gitRef(value) {
-  return matches(value, /^refs\/(?:heads|tags|pull)\/[A-Za-z0-9_./-]{1,240}$/) &&
-    !value.includes('..') &&
-    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock'));
+  return matches(value, /^refs\/(?:heads|tags|pull)\/[^\x00-\x20\x7f~^:?*[\]\\]+$/u) &&
+    !value.includes('..') && !value.includes('@{') && !value.endsWith('.') &&
+    value.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
 async function azureCliToken() {
