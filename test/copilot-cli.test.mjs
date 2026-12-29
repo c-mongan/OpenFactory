@@ -101,7 +101,7 @@ test('no verdict from CLI errors, chatter or workflow replies', posix, () => {
   }
 });
 
-test('refuse workflows, paths, links and additional edits before calling Copilot', posix, () => {
+test('refuse workflows, paths, links, keys and unreviewed changes before calling Copilot', posix, () => {
   const { build, calls, env } = rig();
   const { at, review } = build('["Wrong"]');
   const cwd = path.join(at, 'work');
@@ -115,6 +115,11 @@ test('refuse workflows, paths, links and additional edits before calling Copilot
   assert.equal(review('Verdict: ready').status, 1);
   fs.unlinkSync(path.join(cwd, 'extra.txt'));
   const file = path.join(cwd, 'hello.txt');
+  fs.chmodSync(file, 0o755);
+  assert.equal(review('Verdict: ready').status, 1);
+  fs.chmodSync(file, 0o644);
+  fs.writeFileSync(file, 'ghp_' + 'x'.repeat(32));
+  assert.equal(review('Verdict: ready').status, 1);
   fs.unlinkSync(file);
   fs.symlinkSync('other.txt', file);
   assert.equal(review('Verdict: ready').status, 1);

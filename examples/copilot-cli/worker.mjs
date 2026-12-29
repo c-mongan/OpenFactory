@@ -52,7 +52,7 @@ function run(role, target, text, ...extra) {
   if (extra.length || !standalone || !base || !safe(task) || /^(Next|Ask):/m.test(text)) {
     return 'Expected a short, standalone OpenFactory task without keys or blank lines.';
   }
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.(txt|md|json|js|mjs)$/.test(target) || !fs.constants.O_NOFOLLOW) {
+  if (!safe(target) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.(txt|md|json|js|mjs)$/.test(target) || !fs.constants.O_NOFOLLOW) {
     return 'Choose one supported text file in the project root on a POSIX system.';
   }
   if (!fs.lstatSync('.git').isFile() || readGit('rev-parse', 'HEAD') !== `${base}\n` ||
@@ -68,11 +68,14 @@ function run(role, target, text, ...extra) {
   const fd = fs.openSync(target, (review ? O_RDONLY : O_RDWR) | O_NOFOLLOW | O_NONBLOCK);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) return 'Expected a small, unlinked regular file.';
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit || (stat.mode & 0o111)) {
+      return 'Expected a small, non-executable regular file without links.';
+    }
     const bytes = Buffer.alloc(stat.size);
     if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) return 'Cannot read the target.';
     const current = bytes.toString();
-    if (!bytes.equals(Buffer.from(current)) || !safe(current) || (current === baseline) === review) {
+    const changed = current !== baseline;
+    if (!bytes.equals(Buffer.from(current)) || !safe(current) || changed !== review) {
       return 'Unexpected target contents. Check the change, UTF-8 encoding and keys.';
     }
     const request = review
