@@ -38,8 +38,13 @@ function replacements(reply, files) {
   const changes = [];
   for (const entry of value) {
     const file = byName.get(entry?.name);
-    if (!file || Object.keys(entry).length !== 2 || !safe(entry.after) || entry.after === file.before) return null;
-    changes.push({ file, after: entry.after });
+    if (!file || Object.keys(entry).length !== 2) return null;
+    let after = entry.after;
+    if (file.name.endsWith('.json') && after !== null && typeof after === 'object') {
+      after = JSON.stringify(after) + (file.before.endsWith('\n') ? '\n' : '');
+    }
+    if (!safe(after) || after === file.before) return null;
+    changes.push({ file, after });
     byName.delete(file.name);
   }
   return changes;
@@ -97,7 +102,8 @@ async function run(ask, transport, [role, ...args]) {
     }
     const request = review
       ? 'Check the complete task against all supplied files, including unchanged files. Reject incomplete changes. Reply with exactly one of the following lines, with no Markdown, explanation, or added punctuation:\nVerdict: ready\nVerdict: not ready'
-      : 'Edit only the supplied files to meet the task. Return ONLY a JSON array of {"name":"exact filename","after":"full replacement text"} objects for changed files. Preserve final newlines. No Markdown.';
+      : 'Edit only the supplied files to meet the task. Return ONLY a JSON array of {"name":"exact filename","after":"full replacement text"} objects for changed files. Preserve final newlines. No Markdown.' +
+        (names.some(name => name.endsWith('.json')) ? ' For JSON objects and arrays in .json files, put the JSON value directly in after, NOT a quoted string. Example: [{"name":"example.json","after":{"count":1}}]' : '');
     const input = { task, files: files.map(({ name, before, current }) =>
       ({ name, before, ...(review && { after: current }) })) };
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'of-copilot-'));

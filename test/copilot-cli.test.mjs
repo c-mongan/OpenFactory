@@ -15,8 +15,8 @@ const original = 'Hello everyone.\n';
 
 const proposal = (after) => JSON.stringify([{ name: 'hello.txt', after }]);
 
-function rig(names = ['hello.txt']) {
-  const dir = commit(project({ 'hello.txt': original, 'other.txt': 'private contents' }));
+function rig(names = ['hello.txt'], files = { 'hello.txt': original, 'other.txt': 'private contents' }) {
+  const dir = commit(project(files));
   const home = project({}, { git: false });
   const bin = project({}, { git: false });
   fs.symlinkSync(process.execPath, path.join(bin, 'node'));
@@ -143,6 +143,17 @@ test('reviewer can distinguish an omitted edit from a file that already meets th
     { name: 'hello.txt', before: original, after: 'Bonjour.\n' },
     { name: 'other.txt', before: 'private contents', after: 'private contents' },
   ]);
+});
+
+test('structured replacements preserve JSON newlines and are refused for plain text', posix, () => {
+  const { build } = rig(['labels.json', 'items.json'], { 'labels.json': '{}\n', 'items.json': '[]' });
+  const { result, read } = build(JSON.stringify([
+    { name: 'labels.json', after: { label: 'Bonjour' } }, { name: 'items.json', after: [1, 2] },
+  ]));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(read('work/labels.json'), '{"label":"Bonjour"}\n');
+  assert.equal(read('work/items.json'), '[1,2]');
+  assert.equal(rig().build(proposal({ label: 'Bonjour' })).result.status, 1);
 });
 
 test('invalid later replacements never partially change an earlier file', posix, () => {

@@ -15,7 +15,9 @@ for the builder and reviewer.
 
 The builder starts from the clean task worktree. It sends the task and each
 authorized file's original text. Copilot proposes a JSON array of objects
-with `name` and `after` fields. The worker checks every proposal before
+with `name` and `after` fields. For `.json` files, `after` can be a JSON
+object or array instead of escaped text. The worker writes those values as
+compact JSON and preserves the presence of a final newline. It checks every proposal before
 writing any replacement. Unchanged files can be omitted. The worker does
 not run the project's code, run tests, or commit. Inspect edits before use.
 
