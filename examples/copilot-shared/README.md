@@ -25,3 +25,40 @@ check whether the builder missed a required edit. It opens files read-only and
 accepts only `Verdict: ready` or `Verdict: not ready`. The second verdict
 makes OpenFactory exit with status 1. A failed call or invalid reply produces
 no handover.
+
+## Run the mixed cycle
+
+With the [Copilot CLI](../copilot-cli/README.md) installed and signed in
+and the [SDK example](../copilot-sdk/README.md) installed, opt in from the
+checkout root:
+
+```sh
+node examples/copilot-shared/cycle.mjs --live
+```
+
+This makes two Copilot CLI builds and two fresh Copilot SDK reviews using
+standalone OpenFactory runs. The fixture is a shop's synthetic shipping
+policy. The host tests the fees below, at, and above the free-shipping
+threshold by parsing JSON as data. It never executes worker output.
+
+1. The starting policy fails the host test. The CLI builder changes it,
+   and the new candidate must pass.
+2. The harness replaces that candidate with a known off-by-one policy.
+   This fault is not a worker edit. The host test must fail at 5,000 cents
+   and the SDK reviewer must return `Verdict: not ready`.
+3. A new, clean OpenFactory task starts from a disposable commit of that
+   faulty policy. The CLI builder receives the failed test result and
+   must repair it. The test must pass, and a fresh SDK reviewer must
+   return `Verdict: ready` without changing the tested bytes.
+
+The terminal shows the test outcome, OpenFactory task and step IDs, and
+candidate SHA-256 hashes. The harness stops on unexpected results and
+removes its temporary projects and run records. It sends only the
+synthetic task and authorized fixture data through the adapters. It
+does not push, publish, deploy, or create a schedule. The two existing
+smoke commands still run individually with `--live`.
+
+To check the cycle without credentials, run
+`node --test test/copilot-cycle.test.mjs`. It uses fake workers with the
+shared adapter and the real OpenFactory runner. It does not test live
+Copilot availability or judgment.
